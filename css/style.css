@@ -439,6 +439,8 @@ header h1 {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 16px;
 }
 
@@ -2282,4 +2284,51 @@ body:not(.is-overseer) [data-needs~="overseer"],
 
 .manual-suggest-empty {
   padding: 8px 10px;
+}
+
+/* Active Codes: ticking codes to send several at once. */
+.select-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-sm);
+}
+
+.select-bar.hidden {
+  display: none;
+}
+
+.select-bar .code-meta {
+  margin-right: auto;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.code-select {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  padding-right: 4px;
+  cursor: pointer;
+}
+
+.code-select input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.code-item.is-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }

@@ -18,7 +18,7 @@
  * Bump SCRIPT_VERSION whenever the site starts depending on a new action.
  */
 
-var SCRIPT_VERSION = 34;
+var SCRIPT_VERSION = 35;
 
 // Everything else requires an admin token from login().
 var PUBLIC_ACTIONS = ['ping', 'login', 'getEvent', 'checkIn', 'getLottery', 'joinLottery', 'checkCooldown', 'checkRedemption', 'logScan', 'pushConfig', 'pushOptIn', 'getAlert'];
@@ -135,16 +135,22 @@ function userInfo(key, accounts) {
   return { key: key, name: account.name || key, overseer: false, perms: validPerms(account.perms) };
 }
 
+// The Shared bank holds codes every login can see, show on Display, mark used, reactivate and assign. Only the
+// overseer adds codes to it, sends codes in or out of it, and pauses, renames or deletes its groups.
+var SHARED_BANK = 'shared';
+
 // Every bank codes can live in, for the overseer's filter and as places to send codes.
 function bankList() {
   var accounts = readAccounts();
-  return [{ key: '', name: overseerName(), enabled: true }].concat(Object.keys(accounts).sort().map(function(k) {
-    return { key: k, name: accounts[k].name || k, enabled: !!accounts[k].enabled };
-  }));
+  return [{ key: '', name: overseerName(), enabled: true }, { key: SHARED_BANK, name: 'Shared', enabled: true, shared: true }]
+    .concat(Object.keys(accounts).sort().map(function(k) {
+      return { key: k, name: accounts[k].name || k, enabled: !!accounts[k].enabled };
+    }));
 }
 
 function bankName(key) {
   if (!key) return overseerName();
+  if (key === SHARED_BANK) return 'Shared';
   var account = readAccounts()[key];
   return account ? account.name || key : key;
 }
@@ -161,8 +167,14 @@ function actingBank(requested) {
   return CURRENT_USER ? CURRENT_USER.key : '';
 }
 
+// Managing a code (removing, regrouping, sending it): your own bank's, or any for the overseer.
 function canTouchCode(owner) {
   return !!CURRENT_USER && (CURRENT_USER.overseer || owner === CURRENT_USER.key);
+}
+
+// Using a code (seeing it, showing it, marking it used or reactivating it): also the Shared bank's.
+function canUseCode(owner) {
+  return canTouchCode(owner) || (!!CURRENT_USER && owner === SHARED_BANK);
 }
 
 // A QR link's by= value: the username of whoever showed it. Only kept for the record, so it's just tidied up.
@@ -199,6 +211,7 @@ function saveAccount(username, password, enabled, perms, isNew) {
   var key = name.toLowerCase();
   if (!/^[a-z0-9_-]{2,30}$/.test(key)) return { error: 'Usernames are 2 to 30 letters, numbers, - or _' };
   if (key === overseerName().toLowerCase()) return { error: 'That username is the overseer login' };
+  if (key === SHARED_BANK) return { error: 'That username is the name of the Shared bank' };
   if (password && String(password).length < 8) return { error: 'Passwords need at least 8 characters' };
   return withLock(function() {
     var accounts = readAccounts();
@@ -290,8 +303,10 @@ function auditEntry(p) {
     case 'addCodes':
       var added = auditList(p.codes);
       var labels = added.map(function(c) { return c.label || ''; }).filter(function(l, i, all) { return all.indexOf(l) === i; });
+      var into = CURRENT_USER.overseer && p.bank !== undefined && bankKeyFromName(p.bank) !== CURRENT_USER.key
+        ? ' (' + bankName(bankKeyFromName(p.bank)) + ' bank)' : '';
       return [p.source === 'sync' ? 'Uploaded codes from Sync' : 'Added codes',
-        added.length + ' in ' + labels.map(group).join(', ') + ': ' + added.map(function(c) { return String(c.code).toUpperCase(); }).join(', ')];
+        added.length + ' in ' + labels.map(group).join(', ') + into + ': ' + added.map(function(c) { return String(c.code).toUpperCase(); }).join(', ')];
     case 'addCode': return ['Added code', String(p.code || '').toUpperCase() + ' in ' + group(p.label)];
     case 'updateCode': return [p.active === 'true' ? 'Reactivated code' : 'Marked code used', p.code];
     case 'removeCode': return ['Removed code', p.code];
@@ -472,7 +487,7 @@ function handleGet(e) {
     } catch (err) {
       return jsonOut({ error: 'Invalid codes JSON' });
     }
-    return jsonOut(addCodes(list, e.parameter.source === 'sync'));
+    return jsonOut(addCodes(list, e.parameter.source === 'sync', actingBank(e.parameter.bank)));
   }
 
   var p = e.parameter;
@@ -1238,7 +1253,7 @@ function findGroup(groups, name, owner) {
 function groupsResponse() {
   var names = {};
   readEvents().forEach(function(r) { names[r.event.id] = r.event.name; });
-  return readGroups().filter(function(g) { return canTouchCode(g.owner); }).map(function(g) {
+  return readGroups().filter(function(g) { return canUseCode(g.owner); }).map(function(g) {
     var tied = g.eventId && names[g.eventId] !== undefined;
     return { name: g.name, owner: g.owner, enabled: g.enabled, eventId: tied ? g.eventId : '', eventName: tied ? names[g.eventId] : '' };
   });
@@ -1352,6 +1367,7 @@ function transferCodes(codes, to) {
   var target = bankKeyFromName(to);
   var bank = bankList().filter(function(b) { return b.key === target && b.enabled; })[0];
   if (!bank) return { error: 'Choose who to send them to' };
+  if (target === SHARED_BANK && !CURRENT_USER.overseer) return { error: 'Only the overseer can add codes to the Shared bank' };
   var wanted = {};
   (codes || []).forEach(function(c) { wanted[String(c).trim().toUpperCase()] = true; });
 
@@ -1410,7 +1426,7 @@ function getCodeStatus(code) {
   var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 6).getValues();
   for (var i = 0; i < rows.length; i++) {
     if (String(rows[i][0]).trim().toUpperCase() === target) {
-      if (!canTouchCode(codeOwner(rows[i])) && !hasPerm('checkinCodes')) break;
+      if (!canUseCode(codeOwner(rows[i])) && !hasPerm('checkinCodes')) break;
       return { code: target, exists: true, active: rows[i][4] !== 'No' };
     }
   }
@@ -1549,12 +1565,13 @@ function scannedCodes() {
   return set;
 }
 
-// New codes go in the caller's bank. A code already in any bank is never added twice, and one that's been
+// New codes go in the caller's bank (the overseer can choose another, such as Shared). A code already in any bank
+// is never added twice, and one that's been
 // redeemed before (in the ScanLog but no longer on the Codes tab) is refused, both reported back by name.
 // fromSync: the upload came from a device's background Sync rather than the Add Code form, so codes that
 // were deleted elsewhere are refused and reported back for the device to drop.
-function addCodes(list, fromSync) {
-  var owner = CURRENT_USER ? CURRENT_USER.key : '';
+function addCodes(list, fromSync, bank) {
+  var owner = bank !== undefined && bank !== null ? bank : (CURRENT_USER ? CURRENT_USER.key : '');
   return withLock(function() {
     var sheet = getCodesSheet();
     var existing = {};
@@ -1618,7 +1635,7 @@ function updateCode(data) {
     for (var i = 1; i < rows.length; i++) {
       if (String(rows[i][0]).trim().toUpperCase() === target) {
         // Reactivating from Check In is allowed on any bank's code for accounts with that permission.
-        if (!canTouchCode(codeOwner(rows[i])) && !(data.active === true && hasPerm('checkinCodes'))) {
+        if (!canUseCode(codeOwner(rows[i])) && !(data.active === true && hasPerm('checkinCodes'))) {
           return { success: false, error: 'That code is in another bank' };
         }
         if (typeof data.active !== 'undefined') sheet.getRange(i + 1, 5).setValue(data.active ? 'Yes' : 'No');
@@ -1699,11 +1716,11 @@ function getCodesFromSheet() {
   var codes = [];
   var scanned = scannedCodes();
 
-  // Each login gets its own bank; the overseer gets every bank's codes, each marked with its owner.
+  // Each login gets its own bank plus the Shared bank; the overseer gets every bank's codes, each marked with its owner.
   // claimed: the code has a trainer in the ScanLog (scanned, or added by hand on Check In).
   for (var i = 1; i < data.length; i++) {
     var owner = codeOwner(data[i]);
-    if (!canTouchCode(owner)) continue;
+    if (!canUseCode(owner)) continue;
     codes.push({
       code: data[i][0],
       label: cellText(data[i][1]),
@@ -2049,7 +2066,7 @@ function assignCode(id, trainerName, code) {
     if (!found) return { error: 'Event not found' };
     var codeInfo = findCodeRow(target);
     if (!codeInfo) return { error: target + ' isn\'t one of the codes on the Codes tab' };
-    if (!canTouchCode(codeInfo.owner) && !hasPerm('checkinCodes')) return { error: 'That code is in another bank' };
+    if (!canUseCode(codeInfo.owner) && !hasPerm('checkinCodes')) return { error: 'That code is in another bank' };
 
     var rows = scans.getDataRange().getValues();
     for (var i = 1; i < rows.length; i++) {
@@ -2106,7 +2123,7 @@ function withRedeemedCodes(ev, attendees) {
     a.codes.push({
       code: code, timestamp: ts.toISOString(), shownBy: String(row[16] || ''),
       exists: !!current, active: !!current && current.active, bank: current ? bankName(current.owner) : '',
-      canManage: !!current && (canTouchCode(current.owner) || hasPerm('checkinCodes'))
+      canManage: !!current && (canUseCode(current.owner) || hasPerm('checkinCodes'))
     });
   });
   var optedIn = readPushOptIns();

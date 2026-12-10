@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="app-version" content="2.24.2">
+  <meta name="app-version" content="2.25.0">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>PoGo Code Dist</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=2.24.2">
+  <link rel="stylesheet" href="css/style.css?v=2.25.0">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
 <body>
@@ -68,6 +68,7 @@
             <h2>Codes</h2>
             <span class="lottery-toolbar-actions">
               <button id="go-add-codes" class="btn btn-small btn-primary">Add Codes</button>
+              <button id="codes-select" type="button" class="btn btn-small btn-secondary" data-needs="sendCodes" title="Tick codes to send several at once">Select</button>
               <button id="sync-codes" class="btn btn-small btn-secondary" onclick="syncAndRender()">Sync</button>
             </span>
           </div>
@@ -75,6 +76,11 @@
           <div id="codes-bank-row" class="lottery-sort hidden">
             <label for="codes-bank" class="inline-label">Bank</label>
             <select id="codes-bank" class="inline-date"></select>
+          </div>
+          <div id="codes-select-bar" class="select-bar hidden">
+            <span id="codes-select-count" class="code-meta">0 selected</span>
+            <button type="button" id="codes-select-send" class="btn btn-small btn-primary">Send Selected</button>
+            <button type="button" id="codes-select-clear" class="btn btn-small btn-secondary">Clear</button>
           </div>
           <div id="codes-list" class="code-groups">
             <p class="empty-state">No codes added yet.</p>
@@ -391,6 +397,11 @@
               <datalist id="group-options"></datalist>
               <small><strong>WARNING!</strong> Use specific group names. Codes with the same group can be paused or enabled together on the Active Codes tab. Be mindful while naming.</small>
             </div>
+            <div class="form-group" data-needs="overseer">
+              <label for="code-bank">Add to</label>
+              <select id="code-bank"></select>
+              <small>Shared codes can be shown and used by every login. Only you can pause, rename, delete or move them.</small>
+            </div>
             <div class="form-group">
               <label for="code-expiry">Expiry Date (optional)</label>
               <input type="date" id="code-expiry">
@@ -574,7 +585,7 @@
       </section>
     </main>
     <footer class="app-footer">
-      <span>v2.24.2</span>
+      <span>v2.25.0</span>
     </footer>
   </div>
 
@@ -588,9 +599,9 @@
     </div>
   </div>
 
-  <script src="js/site-config.js?v=2.24.2"></script>
-  <script src="js/error-logger.js?v=2.24.2"></script>
-  <script src="js/auth.js?v=2.24.2"></script>
-  <script src="js/app.js?v=2.24.2"></script>
+  <script src="js/site-config.js?v=2.25.0"></script>
+  <script src="js/error-logger.js?v=2.25.0"></script>
+  <script src="js/auth.js?v=2.25.0"></script>
+  <script src="js/app.js?v=2.25.0"></script>
 </body>
 </html>

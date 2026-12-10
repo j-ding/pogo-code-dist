@@ -67,6 +67,14 @@ function bankLabel(key) {
   return bank ? bank.name : (key || 'Overseer');
 }
 
+// The Shared bank: every login can use its codes; only the overseer adds to it or manages it.
+const SHARED_BANK_KEY = 'shared';
+
+// Pausing, renaming, deleting, moving and sending: your own bank's codes, or any for the overseer.
+function canManageBank(owner) {
+  return me().overseer || (owner || '') === me().key;
+}
+
 // Shown By values are lowercase usernames; show them as the login's own spelling.
 function usernameLabel(value) {
   const key = String(value || '').toLowerCase();
@@ -109,32 +117,54 @@ function setBanks(list, user) {
 const BANK_VIEW_KEY = 'pogo_bank_view';
 const DISPLAY_BANK_KEY = 'pogo_display_bank';
 
+// The banks this login can pick from: every bank for the overseer, otherwise their own and Shared.
+function pickableBanks() {
+  if (me().overseer) return banks;
+  // Their own bank first, then Shared.
+  return banks.filter(b => b.key === me().key).concat(banks.filter(b => b.key === SHARED_BANK_KEY));
+}
+
 function codesBankView() {
-  if (!me().overseer) return me().key;
   let view = '';
   try { view = localStorage.getItem(BANK_VIEW_KEY) || ''; } catch {}
-  return view === '*' || banks.some(b => b.key === view) ? view : '';
+  if (view === '*' && me().overseer) return view;
+  return pickableBanks().some(b => b.key === view) ? view : me().key;
 }
 
 function displayBank() {
-  if (!me().overseer) return me().key;
   let bank = '';
   try { bank = localStorage.getItem(DISPLAY_BANK_KEY) || ''; } catch {}
-  return banks.some(b => b.key === bank) ? bank : '';
+  return pickableBanks().some(b => b.key === bank) ? bank : me().key;
 }
 
 function renderBankPickers() {
-  const several = me().overseer && banks.length > 1;
-  const option = (b) => `<option value="${escapeHtml(b.key)}">${escapeHtml(b.name)}${b.key === '' ? ' (you)' : ''}${b.enabled ? '' : ' (turned off)'}</option>`;
+  const choices = pickableBanks();
+  const several = choices.length > 1;
+  const option = (b) => `<option value="${escapeHtml(b.key)}">${escapeHtml(b.name)}${b.key === me().key ? ' (you)' : ''}${b.enabled ? '' : ' (turned off)'}</option>`;
   const codesPicker = document.getElementById('codes-bank');
-  codesPicker.innerHTML = banks.map(option).join('') + '<option value="*">All banks</option>';
+  codesPicker.innerHTML = choices.map(option).join('') + (me().overseer ? '<option value="*">All banks</option>' : '');
   codesPicker.value = codesBankView();
   document.getElementById('codes-bank-row').classList.toggle('hidden', !several);
   const displayPicker = document.getElementById('display-bank');
-  displayPicker.innerHTML = banks.map(option).join('');
+  displayPicker.innerHTML = choices.map(option).join('');
   displayPicker.value = displayBank();
   document.getElementById('display-bank-row').classList.toggle('hidden', !several);
+  renderAddTarget();
 }
+
+// Where the Add Code form puts new codes: your own bank, or for the overseer, Shared.
+function addTarget() {
+  return me().overseer ? document.getElementById('code-bank').value : me().key;
+}
+
+function renderAddTarget() {
+  const select = document.getElementById('code-bank');
+  const current = select.value;
+  select.innerHTML = '<option value="">Just me (my bank)</option><option value="shared">All users (Shared bank)</option>';
+  select.value = current === SHARED_BANK_KEY ? SHARED_BANK_KEY : '';
+}
+
+document.getElementById('code-bank').addEventListener('change', updateGroupOptions);
 
 document.getElementById('codes-bank').addEventListener('change', (e) => {
   try { localStorage.setItem(BANK_VIEW_KEY, e.target.value); } catch {}
@@ -1966,7 +1996,7 @@ document.getElementById('event-refresh').addEventListener('click', loadEventAtte
 let manualCodeChoices = [];
 
 function fillManualCodeOptions() {
-  const codes = getCodes().filter(c => !c.claimed && (ownerOf(c) === me().key || me().overseer));
+  const codes = getCodes().filter(c => !c.claimed && (ownerOf(c) === me().key || ownerOf(c) === SHARED_BANK_KEY || me().overseer));
   codes.sort((a, b) => (a.active !== false) - (b.active !== false) || String(a.code).localeCompare(String(b.code)));
   manualCodeChoices = codes;
   if (!document.getElementById('event-manual-suggest').classList.contains('hidden')) renderManualSuggestions();
@@ -2135,7 +2165,7 @@ document.getElementById('add-code-form').addEventListener('submit', (e) => {
         continue;
       }
       existingSet.add(code);
-      const entry = { code, label, expiry: expiry || null, addedAt: new Date().toISOString(), pending: true, owner: me().key };
+      const entry = { code, label, expiry: expiry || null, addedAt: new Date().toISOString(), pending: true, owner: addTarget() };
       newCodes.push(entry);
       existing.unshift(entry);
     }
@@ -2161,7 +2191,7 @@ document.getElementById('add-code-form').addEventListener('submit', (e) => {
       return;
     }
 
-    const entry = { code, label, expiry: expiry || null, addedAt: new Date().toISOString(), pending: true, owner: me().key };
+    const entry = { code, label, expiry: expiry || null, addedAt: new Date().toISOString(), pending: true, owner: addTarget() };
     codes.unshift(entry);
     saveCodes(codes);
     generateQRPreview(code, label);
@@ -2306,8 +2336,13 @@ function unusedCodeItem(entry, groupEnabled) {
     : isExpired ? '<span class="badge badge-expired">Expired</span>'
     : '<span class="badge badge-active">Active</span>';
   const code = escapeHtml(entry.code);
+  const manage = canManageBank(ownerOf(entry));
+  const selectBox = selectState.on && manage
+    ? `<label class="code-select" title="Select to send"><input type="checkbox" data-select-code="${code}"${selectState.codes.has(entry.code) ? ' checked' : ''} aria-label="Select ${code}"></label>`
+    : '';
   return `
-    <div class="code-item${groupEnabled ? '' : ' code-item-paused'}" data-code="${code}">
+    <div class="code-item${groupEnabled ? '' : ' code-item-paused'}${selectState.codes.has(entry.code) ? ' is-selected' : ''}" data-code="${code}">
+      ${selectBox}
       <div class="code-item-qr" id="qr-list-${code}"></div>
       <div class="code-item-info">
         <div class="code-value">${code}</div>
@@ -2317,11 +2352,11 @@ function unusedCodeItem(entry, groupEnabled) {
       <div class="code-item-actions">
         <button class="btn btn-small btn-secondary" onclick="copyCodeLink('${code}')">Copy Link</button>
         <button class="btn btn-small btn-secondary" onclick="downloadCodeQR('${code}')">Download QR</button>
-        <button class="btn btn-small btn-secondary" data-code-action="move" data-code="${code}">Move</button>
-        <button class="btn btn-small btn-secondary" data-code-action="send" data-code="${code}" data-needs="sendCodes" title="Move this code into another login's bank">Send</button>
+        ${manage ? `<button class="btn btn-small btn-secondary" data-code-action="move" data-code="${code}">Move</button>
+        <button class="btn btn-small btn-secondary" data-code-action="send" data-code="${code}" data-needs="sendCodes" title="Move this code into another login's bank">Send</button>` : ''}
         ${entry.claimed ? '' : assignButton(code)}
         <button class="btn btn-small btn-warning" onclick="deactivateCode('${code}')" title="Mark as handed out / redeemed">Mark Used</button>
-        <button class="btn btn-small btn-danger" onclick="removeCode('${code}')">Remove</button>
+        ${manage ? `<button class="btn btn-small btn-danger" onclick="removeCode('${code}')">Remove</button>` : ''}
       </div>
     </div>
   `;
@@ -2329,6 +2364,7 @@ function unusedCodeItem(entry, groupEnabled) {
 
 function usedCodeItem(entry) {
   const code = escapeHtml(entry.code);
+  const manage = canManageBank(ownerOf(entry));
   return `
     <div class="code-item code-item-inactive" data-code="${code}">
       <div class="code-item-info">
@@ -2339,8 +2375,8 @@ function usedCodeItem(entry) {
       <div class="code-item-actions">
         <button class="btn btn-small btn-secondary" onclick="reactivateCode('${code}')">Reactivate</button>
         ${entry.claimed ? '' : assignButton(code)}
-        <button class="btn btn-small btn-secondary" data-code-action="move" data-code="${code}">Move</button>
-        <button class="btn btn-small btn-danger" onclick="removeCode('${code}')">Remove</button>
+        ${manage ? `<button class="btn btn-small btn-secondary" data-code-action="move" data-code="${code}">Move</button>
+        <button class="btn btn-small btn-danger" onclick="removeCode('${code}')">Remove</button>` : ''}
       </div>
     </div>
   `;
@@ -2380,6 +2416,8 @@ function renderCodesList() {
     const unused = items.filter(c => c.active !== false);
     const used = items.filter(c => c.active === false);
     const tied = groupEvent(owner, name);
+    const manage = canManageBank(owner);
+    const allPicked = unused.length && unused.every(c => selectState.codes.has(c.code));
     return `
       <details class="code-group${enabled ? '' : ' is-paused'}" data-group="${escapeHtml(name)}" data-owner="${escapeHtml(owner)}"${collapsed.has(key) ? '' : ' open'}>
         <summary class="code-group-summary">
@@ -2388,12 +2426,13 @@ function renderCodesList() {
           <span class="badge ${enabled ? 'badge-active' : 'badge-inactive'}">${enabled ? 'Enabled' : 'Paused'}</span>
           ${tied ? `<span class="badge badge-event" title="Redemptions check in to this event">${escapeHtml(tied.name)}</span>` : ''}
           <span class="code-meta">${unused.length} unused · ${used.length} used</span>
-          <span class="code-group-actions">
+          ${manage ? `<span class="code-group-actions">
+            ${selectState.on && unused.length ? `<button type="button" class="btn btn-small btn-secondary" data-group-action="select-all">${allPicked ? 'Unselect All' : 'Select All'}</button>` : ''}
             <button type="button" class="btn btn-small ${enabled ? 'btn-warning' : 'btn-primary'}" data-group-action="toggle">${enabled ? 'Pause' : 'Enable'}</button>
             <button type="button" class="btn btn-small btn-secondary" data-group-action="rename">Rename</button>
-            ${unused.length ? '<button type="button" class="btn btn-small btn-secondary" data-group-action="send" data-needs="sendCodes" title="Move this group\'s unused codes into another login\'s bank">Send</button>' : ''}
+            ${unused.length ? '<button type="button" class="btn btn-small btn-secondary" data-group-action="send" data-needs="sendCodes" title="Move some or all of this group\'s unused codes into another bank">Send</button>' : ''}
             <button type="button" class="btn btn-small btn-danger" data-group-action="delete">Delete</button>
-          </span>
+          </span>` : '<span class="code-meta">Shared: the overseer manages this group</span>'}
         </summary>
         <div class="codes-list code-group-body">
           ${unused.length ? unused.map(c => unusedCodeItem(c, enabled)).join('') : '<p class="empty-state">No unused codes in this group.</p>'}
@@ -2414,7 +2453,60 @@ function renderCodesList() {
     + olderSection('groups', 'Used-up groups', done.length, done.map(groupHtml).join(''));
 
   visibleOpenGroups(list).forEach(renderGroupQrs);
+  renderSelectBar();
 }
+
+// ---------- Select codes to send in bulk ----------
+// Select on Active Codes adds a tick box to each unused code you manage, and Select All to each group; the
+// bar above the list sends everything ticked in one go.
+const selectState = { on: false, codes: new Set() };
+
+// Only unused codes you can manage can be ticked, so drop any that stopped being one (used, sent, synced away).
+function selectableCodes() {
+  return new Map(getCodes().filter(c => c.active !== false && canManageBank(ownerOf(c))).map(c => [c.code, c]));
+}
+
+function renderSelectBar() {
+  const selectable = selectableCodes();
+  [...selectState.codes].forEach(c => { if (!selectable.has(c)) selectState.codes.delete(c); });
+  const n = selectState.codes.size;
+  document.getElementById('codes-select').textContent = selectState.on ? 'Done' : 'Select';
+  document.getElementById('codes-select-bar').classList.toggle('hidden', !selectState.on);
+  document.getElementById('codes-select-count').textContent = `${n} selected`;
+  document.getElementById('codes-select-send').disabled = !n;
+  document.getElementById('codes-select-clear').disabled = !n;
+}
+
+function setSelectMode(on) {
+  selectState.on = on;
+  if (!on) selectState.codes.clear();
+  renderCodesList();
+}
+
+document.getElementById('codes-select').addEventListener('click', () => setSelectMode(!selectState.on));
+document.getElementById('codes-select-clear').addEventListener('click', () => { selectState.codes.clear(); renderCodesList(); });
+document.getElementById('codes-select-send').addEventListener('click', async () => {
+  const selectable = selectableCodes();
+  const codes = [...selectState.codes].filter(c => selectable.has(c));
+  if (!codes.length) return;
+  const owners = [...new Set(codes.map(c => ownerOf(selectable.get(c))))];
+  const sent = await sendCodes(codes, owners.length === 1 ? owners[0] : null, `the ${codes.length} selected code${codes.length === 1 ? '' : 's'}`);
+  if (sent) setSelectMode(false);
+});
+
+document.getElementById('codes-list').addEventListener('change', (e) => {
+  const box = e.target.closest('[data-select-code]');
+  if (!box) return;
+  if (box.checked) selectState.codes.add(box.dataset.selectCode);
+  else selectState.codes.delete(box.dataset.selectCode);
+  box.closest('.code-item').classList.toggle('is-selected', box.checked);
+  // Keep each group's Select All / Unselect All label right without redrawing (and losing scroll).
+  const group = box.closest('.code-group');
+  const groupBoxes = [...group.querySelectorAll('[data-select-code]')];
+  const toggle = group.querySelector('[data-group-action="select-all"]');
+  if (toggle) toggle.textContent = groupBoxes.every(b => b.checked) ? 'Unselect All' : 'Select All';
+  renderSelectBar();
+});
 
 function visibleOpenGroups(root) {
   return [...root.querySelectorAll('.code-group[open]')].filter(g => !g.closest('.older-section:not([open])'));
@@ -2439,12 +2531,13 @@ function renderGroupQrs(groupEl) {
 function suggestedGroupName() {
   const now = new Date();
   const month = now.toLocaleString('en-US', { month: 'short' });
-  return [me().name, month, now.getFullYear(), 'Batch'].filter(Boolean).join(' ');
+  const who = addTarget() === SHARED_BANK_KEY ? 'Shared' : me().name;
+  return [who, month, now.getFullYear(), 'Batch'].filter(Boolean).join(' ');
 }
 
-// New codes go in this login's own bank, so suggest this month's batch name, then its own groups.
+// Suggest this month's batch name for the bank new codes are going to, then that bank's groups.
 function updateGroupOptions() {
-  const mine = getCodes().filter(c => ownerOf(c) === me().key);
+  const mine = getCodes().filter(c => ownerOf(c) === addTarget());
   const suggested = suggestedGroupName();
   const names = [suggested, ...[...new Set(mine.map(groupOf).filter(Boolean))].sort().filter(n => n !== suggested)];
   document.getElementById('group-options').innerHTML = names.map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
@@ -2486,9 +2579,28 @@ document.getElementById('codes-list').addEventListener('click', async (e) => {
     if (action === 'toggle') await toggleGroup(owner, name);
     else if (action === 'rename') await renameCodeGroup(owner, name);
     else if (action === 'delete') await deleteCodeGroup(owner, name);
-    else if (action === 'send') {
+    else if (action === 'select-all') {
       const codes = getCodes().filter(c => ownerOf(c) === owner && groupOf(c) === name && c.active !== false).map(c => c.code);
-      await sendCodes(codes, owner, `the ${codes.length} unused code${codes.length === 1 ? '' : 's'} in ${groupDisplayName(name)}`);
+      const all = codes.every(c => selectState.codes.has(c));
+      codes.forEach(c => (all ? selectState.codes.delete(c) : selectState.codes.add(c)));
+      renderCodesList();
+    } else if (action === 'send') {
+      const unused = getCodes().filter(c => ownerOf(c) === owner && groupOf(c) === name && c.active !== false).map(c => c.code);
+      let count = unused.length;
+      // A group can be sent in part, so you can split a batch between banks.
+      if (unused.length > 1) {
+        const answer = prompt(`How many of the ${unused.length} unused codes in ${groupDisplayName(name)} should be sent?`, String(unused.length));
+        if (answer === null) return;
+        count = parseInt(answer, 10);
+        if (!(count >= 1 && count <= unused.length)) {
+          showToast(`Enter a number from 1 to ${unused.length}`);
+          return;
+        }
+      }
+      const codes = unused.slice(0, count);
+      await sendCodes(codes, owner, count === unused.length
+        ? `${count === 1 ? 'the unused code' : `all ${count} unused codes`} in ${groupDisplayName(name)}`
+        : `${count} of the ${unused.length} unused codes in ${groupDisplayName(name)}`);
     }
   } else if (codeButton && codeButton.dataset.codeAction === 'move') {
     await moveCodeToGroup(codeButton.dataset.code);
@@ -2500,25 +2612,27 @@ document.getElementById('codes-list').addEventListener('click', async (e) => {
   }
 });
 
-// Moves unused codes into another login's bank. The server only moves codes that are still unused.
+// Moves unused codes into another bank. The server only moves codes that are still unused. fromOwner is the bank
+// they're in, or null when they come from more than one. Returns whether anything was sent.
 async function sendCodes(codes, fromOwner, description) {
-  if (!codes.length) return;
-  const targets = banks.filter(b => b.enabled && b.key !== fromOwner);
+  if (!codes.length) return false;
+  const targets = banks.filter(b => b.enabled && b.key !== fromOwner && (b.key !== SHARED_BANK_KEY || me().overseer));
   if (!targets.length) {
     showToast('There are no other logins to send codes to. The overseer can add one in Admin Settings.');
-    return;
+    return false;
   }
+  const where = (b) => (b.key === SHARED_BANK_KEY ? 'the Shared bank' : `${b.name}'s bank`);
   let target = targets[0];
   if (targets.length === 1) {
-    if (!confirm(`Send ${description} to ${target.name}? They'll leave this bank and show up in ${target.name}'s.`)) return;
+    if (!confirm(`Send ${description} to ${where(target)}? They'll leave this bank and show up in ${where(target)}.`)) return false;
   } else {
-    const answer = prompt(`Send ${description} to which login?\n${targets.map((b, i) => `${i + 1}. ${b.name}`).join('\n')}\n\nType the number or the name.`);
-    if (answer === null) return;
+    const answer = prompt(`Send ${description} to which bank?\n${targets.map((b, i) => `${i + 1}. ${b.name}`).join('\n')}\n\nType the number or the name.`);
+    if (answer === null) return false;
     const typed = answer.trim().toLowerCase();
     target = targets[Number(typed) - 1] || targets.find(b => b.name.toLowerCase() === typed);
     if (!target) {
-      showToast(`No login called "${answer.trim()}"`);
-      return;
+      showToast(`No bank called "${answer.trim()}"`);
+      return false;
     }
   }
   try {
@@ -2531,8 +2645,10 @@ async function sendCodes(codes, fromOwner, description) {
     renderCodesList();
     showToast(`Sent ${data.moved} code${data.moved === 1 ? '' : 's'} to ${data.to}`
       + (skipped.size ? `. ${skipped.size} weren't sent because they were used or already moved.` : ''));
+    return data.moved > 0;
   } catch (err) {
     showToast('Could not send: ' + err.message);
+    return false;
   }
 }
 
@@ -2652,7 +2768,7 @@ function removeCode(code) {
   showToast('Code removed');
 }
 
-const REQUIRED_SCRIPT_VERSION = 30;
+const REQUIRED_SCRIPT_VERSION = 35;
 
 async function callSheet(params) {
   const scriptUrl = getSetting(STORAGE_KEYS.SCRIPT_URL);
@@ -2701,26 +2817,34 @@ async function checkScriptVersion() {
 // Requests are chunked to keep URLs short and run one at a time so Apps Script doesn't drop concurrent writes.
 // fromSync marks a background upload: the sheet then refuses codes deleted on another device and lists them.
 // taken: codes already in another login's bank. used: codes that were redeemed before. Neither gets added.
+// Each code goes to the bank it was added for (bank is only honored for the overseer).
 async function pushCodesToSheet(entries, fromSync) {
   let added = 0;
   const refused = new Set();
   const taken = new Set();
   const used = new Set();
-  for (let i = 0; i < entries.length; i += 15) {
-    const chunk = entries.slice(i, i + 15).map(e => ({
-      code: e.code,
-      label: e.label || '',
-      expiry: e.expiry || '',
-      addedAt: e.addedAt || '',
-      active: e.active !== false,
-    }));
-    const params = { action: 'addCodes', codes: JSON.stringify(chunk) };
-    if (fromSync) params.source = 'sync';
-    const data = await callSheet(params);
-    added += data.added || 0;
-    (data.deleted || []).forEach(c => refused.add(String(c).toUpperCase()));
-    (data.taken || []).forEach(c => taken.add(String(c).toUpperCase()));
-    (data.used || []).forEach(c => used.add(String(c).toUpperCase()));
+  const byBank = new Map();
+  entries.forEach(e => {
+    if (!byBank.has(ownerOf(e))) byBank.set(ownerOf(e), []);
+    byBank.get(ownerOf(e)).push(e);
+  });
+  for (const [bank, list] of byBank) {
+    for (let i = 0; i < list.length; i += 15) {
+      const chunk = list.slice(i, i + 15).map(e => ({
+        code: e.code,
+        label: e.label || '',
+        expiry: e.expiry || '',
+        addedAt: e.addedAt || '',
+        active: e.active !== false,
+      }));
+      const params = { action: 'addCodes', codes: JSON.stringify(chunk), bank };
+      if (fromSync) params.source = 'sync';
+      const data = await callSheet(params);
+      added += data.added || 0;
+      (data.deleted || []).forEach(c => refused.add(String(c).toUpperCase()));
+      (data.taken || []).forEach(c => taken.add(String(c).toUpperCase()));
+      (data.used || []).forEach(c => used.add(String(c).toUpperCase()));
+    }
   }
   return { added, refused, taken, used };
 }
